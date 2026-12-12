@@ -1,0 +1,12 @@
+# Environment variables (Crucial: keeps API keys private)
+.env
+.env.*
+!.env.example
+
+# Python (for your /server folder)
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
