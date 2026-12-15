@@ -12,7 +12,7 @@ client = SarvamAI(
 # Transcribe mode (default)
 try:
     response = client.speech_to_text.transcribe(
-        file=open("audio.m4a", "rb"),
+        file=open("recorded_audio.wav", "rb"),
         model="saaras:v4",
         mode="transcribe",  # or "translate", "verbatim", "translit", "codemix"
         keyterms=["Sarvam", "New Delhi", "Vistaar"]  # optional, up to 50 terms
