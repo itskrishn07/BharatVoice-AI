@@ -1,7 +1,5 @@
-# All imports 
 import os
 import numpy as np
-import sounddevice as sd
 import sounddevice as sd
 import soundfile as sf
 from scipy.io.wavfile import write
@@ -9,22 +7,18 @@ from sarvamai import SarvamAI
 from sarvamai.play import save
 from dotenv import load_dotenv
 
-# First take voice input from the python terminal 
-
-fs = 16000  # 16 kHz sample rate (ideal for speech/voice AI)
-audio_chunks = []
 
 def audio_callback(indata, frames, time, status):
     """Called automatically by sounddevice for each incoming audio block."""
     if status:
         print(f"Audio status warning: {status}")
-    audio_chunks.append(indata.copy())  # Copy buffer so it isn't overwritten
+    audio_chunks.append(indata.copy())
+
 
 def record_until_enter(output_filename="input.wav"):
     audio_chunks.clear()
     input("Press Enter to start recording...")
 
-    # Open the microphone stream in the background
     with sd.InputStream(
         samplerate=fs, channels=1, dtype="int16", callback=audio_callback
     ):
@@ -32,78 +26,120 @@ def record_until_enter(output_filename="input.wav"):
 
     print("Recording stopped. Processing...")
 
-    # Combine all recorded chunks into one continuous NumPy array
     if audio_chunks:
         full_audio = np.concatenate(audio_chunks, axis=0)
         write(output_filename, fs, full_audio)
         print(f"Saved recording to {output_filename}")
+        return True
     else:
         print("No audio captured.")
-record_until_enter()
+        return False
 
-# Second, convert voice into text using Saaras v4 model
 
-load_dotenv()
-sarvam_api_key = os.getenv("SARVAM_API_KEY")
+def speech_to_text(history):
+    try:
+        with open("input.wav", "rb") as audio_file:
+            response = client.speech_to_text.transcribe(
+                file=audio_file,
+                model="saaras:v4",
+                mode="transcribe",
+                keyterms=["Sarvam", "New Delhi", "Vistaar"],
+            )
 
-client = SarvamAI(
-    api_subscription_key=sarvam_api_key,
-)
+        transcript = (response.transcript or "").strip()
+        if not transcript:
+            print("No speech detected in audio.")
+            return False
 
-history = []
+        print(f"You: {transcript}")
+        history.append({"role": "user", "content": transcript})
+        return True
 
-# Transcribe mode (default)
-try:
-    response = client.speech_to_text.transcribe(
-        file=open("input.wav", "rb"),
-        model="saaras:v4",
-        mode="transcribe",  # or "translate", "verbatim", "translit", "codemix"
-        keyterms=["Sarvam", "New Delhi", "Vistaar"]  # optional, up to 50 terms
-    )
+    except Exception as e:
+        print(f"Speech-to-text error: {e}")
+        return False
 
-    history.append({"role": "user", "content": response.transcript})
 
-except Exception as e:
-    print(f"Something went wrong: {e}")
+def chat_model(history):
+    try:
+        response = client.chat.completions(
+            messages=history,
+            model="sarvam-105b",
+            max_tokens=1024,  # Gives the reasoning model enough room to output final content
+            stream=False,
+        )
 
-# Hit to conversation model and get the response
+        reply = (response.choices[0].message.content or "").strip()
+        if not reply:
+            print("Model returned an empty reply.")
+            history.pop()
+            return False
 
-try:
-    response = client.chat.completions(
-        messages=history,
-        model="sarvam-105b",
-        stream=False,
-    )
+        print(f"Sarvam AI: {reply}\n")
+        history.append({"role": "assistant", "content": reply})
+        return True
 
-    # print(f"Sarvam AI: {reply}\n")
-    # print("Sarvam AI: ", end="", flush=True)
-    reply = response.choices[0].message.content
-    history.append({"role": "assistant", "content": reply})
+    except Exception as e:
+        print(f"Error occurred while communicating with Sarvam AI: {e}\n")
+        if history and history[-1]["role"] == "user":
+            history.pop()
+        return False
 
-except Exception as e:
-    print(f"Error occured while communicating with Sarvam AI: {e}\n")
-    # Remove the failed user message so history stays alternating
-    history.pop()
 
-# print(history[-1]["content"])
+def text_to_speech(history):
+    if not history or history[-1]["role"] != "assistant":
+        return False
 
-# Convert response into ai voice and put as output to the user
+    reply_text = (history[-1].get("content") or "").strip()
+    if not reply_text:
+        print("Empty text; skipping TTS.")
+        return False
 
-response = client.text_to_speech.convert(
-    text=history[-1]["content"],
-    language_code="en-IN",
-    model="bulbul:v4-flash",
-    speaker="shubh_enhi_companion",
-)
+    try:
+        response = client.text_to_speech.convert(
+            text=reply_text,
+            language_code='en-IN',
+            model="bulbul:v4-flash",
+            speaker="shubh_enhi_companion",
+        )
+        save(response, "output.wav")
+        return True
+    except Exception as e:
+        print(f"Text-to-speech error: {e}")
+        return False
 
-save(response, "output.wav")
 
-import sounddevice as sd
-import soundfile as sf
+def voice_output():
+    data, sample_rate = sf.read("output.wav")
+    sd.play(data, sample_rate)
+    sd.wait()
 
-# Read the audio samples and sample rate
-data, sample_rate = sf.read("output.wav")
 
-# Play the audio and block until it finishes
-sd.play(data, sample_rate)
-sd.wait()
+if __name__ == "__main__":
+    fs = 16000
+    audio_chunks = []
+
+    load_dotenv()
+    sarvam_api_key = os.getenv("SARVAM_API_KEY")
+
+    client = SarvamAI(api_subscription_key=sarvam_api_key)
+    history = []
+
+    print("-------------------- Welcome to the AI Voice Chatbot ------------------")
+
+    while True:
+        user = input(
+            "\nEnter 'stop' or 'exit' to terminate chatbot, or press Enter to continue: "
+        ).strip().lower()
+        if user in ["stop", "exit"]:
+            print("Thanks for interacting with us!")
+            break
+
+        if not record_until_enter():
+            continue
+        if not speech_to_text(history):
+            continue
+        if not chat_model(history):
+            continue
+        if text_to_speech(history):
+            voice_output()
